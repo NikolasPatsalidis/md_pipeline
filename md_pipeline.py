@@ -10950,6 +10950,58 @@ class Analysis(Topology):
         ass.print_time(tf,inspect.currentframe().f_code.co_name,nframes)
         return dipoles_t
 
+    def calc_adsorbed_mass_t(self,surface,dads=0.4):
+        """Adsorbed mass of every molecule name as a function of time.
+
+        An atom is adsorbed when its minimum-image distance to any atom of
+        ``surface`` is smaller than ``dads``. For every frame and every
+        molecule name (other than ``surface``) two masses are stored:
+
+        * ``'atoms'``: mass of the adsorbed atoms only (surface coverage).
+        * ``'molecules'``: full mass of the molecules with at least one
+          adsorbed atom (adsorbed amount).
+
+        Parameters
+        ----------
+        surface : str
+            Molecule name (e.g. ``'AUNP'``) or atom type (e.g. ``'Au'``)
+            of the adsorbing surface.
+        dads : float, optional
+            Atom-atom adsorption cutoff (default 0.4, coordinate units).
+
+        Returns
+        -------
+        dict
+            ``{'atoms': {name: {key: mass}}, 'molecules': {name: {key: mass}}}``
+            with the frame keys of ``get_key`` (time by default) and the
+            masses in the units of ``atom_mass``.
+
+        Notes
+        -----
+        ``mol_ids`` must identify single molecules (e.g. a molnum-numbered gro).
+        """
+        t0 = perf_counter()
+
+        fsurf = self.mol_names == surface
+        if not fsurf.any():
+            fsurf = self.at_types == surface
+        if not fsurf.any():
+            raise ValueError(f'surface "{surface}" is neither a molecule name nor an atom type')
+
+        ids_s = np.where(fsurf)[0]
+        ids_o = np.where(~fsurf)[0]
+        names = np.unique(self.mol_names[ids_o])
+
+        adsorbed = {'atoms': {nm: dict() for nm in names},
+                    'molecules': {nm: dict() for nm in names}}
+        args = (ids_s,ids_o,dads,names,adsorbed)
+
+        nframes = self.loop_trajectory('adsorbed_mass',args)  # per-frame adsorbed masses per molecule name
+
+        tf = perf_counter() - t0
+        ass.print_time(tf,inspect.currentframe().f_code.co_name,nframes)
+        return adsorbed
+
     def calc_segmental_dipole_moment_t(self,topol_vector,filters=dict()):
         """Compute segmental dipole moments versus time.
 
@@ -13385,6 +13437,60 @@ class coreFunctions():
         coords1 = coords[args1]
         coords2 = coords[args2]
         numba_coordination(coords1,coords2,box,maxdist,coordination)
+        return
+
+    @staticmethod
+    def adsorbed_mass(self,ids_s,ids_o,dads,names,adsorbed):
+        """Adsorbed mass per molecule name in the current frame.
+
+        Parameters
+        ----------
+        self : Analysis or Analysis_Confined
+            Provides coordinates, box, masses and molecule ids/names.
+        ids_s : ndarray of int
+            Atoms of the adsorbing surface.
+        ids_o : ndarray of int
+            All other atoms.
+        dads : float
+            Atom-atom adsorption cutoff.
+        names : ndarray of str
+            Molecule names of ``ids_o`` to report.
+        adsorbed : dict
+            Filled in place: ``adsorbed['atoms'|'molecules'][name][key] = mass``.
+        """
+        frame = self.current_frame
+        coords = self.get_coords(frame)
+        box = self.get_box(frame)
+        key = self.get_key()
+
+        cs = coords[ids_s]
+        co = coords[ids_o]
+
+        # prefilter: only atoms closer than R + dads to the surface centre can be adsorbed
+        # (PBC-aware centre: anchor atom + minimum-image relative coordinates)
+        rel = cs - cs[0]
+        rel -= box*np.round(rel/box)
+        centre = cs[0] + rel.mean(axis=0)
+        rel = cs - centre
+        rel -= box*np.round(rel/box)
+        R = np.sqrt(np.sum(rel*rel,axis=1)).max()
+
+        rel = co - centre
+        rel -= box*np.round(rel/box)
+        cand = np.where(np.sum(rel*rel,axis=1) < (R + dads)**2)[0]
+
+        # exact minimum-image atom-atom contact test for the candidates
+        contact = np.zeros(cand.shape[0],dtype=np.bool_)
+        numba_in_contact(co[cand],cs,np.asarray(box,dtype=float),dads,contact)
+        ads_atoms = ids_o[cand[contact]]
+
+        mass = self.atom_mass
+        ads_names = self.mol_names[ads_atoms]
+        for nm in names:
+            a = ads_atoms[ads_names == nm]
+            adsorbed['atoms'][nm][key] = mass[a].sum()
+            fmol = np.logical_and(self.mol_names == nm, np.isin(self.mol_ids, np.unique(self.mol_ids[a])))
+            adsorbed['molecules'][nm][key] = mass[fmol].sum()
         return
 
     @staticmethod
@@ -16297,6 +16403,38 @@ def pair_dists(coords,box,dists):
             idx_i-=k
         for j in range(rc.shape[0]):
             dists[idx_i+j] = dist[j]
+    return
+
+@jit(nopython=True,fastmath=True,parallel=True)
+def numba_in_contact(coords1,coords2,box,dcut,contact):
+    """Flag the points of ``coords1`` closer than ``dcut`` to any point of ``coords2``.
+
+    Parameters
+    ----------
+    coords1 : ndarray, shape (N1, 3)
+        Points to test.
+    coords2 : ndarray, shape (N2, 3)
+        Reference points (e.g. surface atoms).
+    box : ndarray, shape (3,)
+        Box lengths (minimum-image convention).
+    dcut : float
+        Contact distance.
+    contact : ndarray of bool, shape (N1,)
+        Output, True when a point is in contact.
+    """
+    n1 = coords1.shape[0]
+    n2 = coords2.shape[0]
+    dcut2 = dcut*dcut
+    for i in prange(n1):
+        for j in range(n2):
+            d2 = 0.0
+            for k in range(3):
+                x = coords1[i,k] - coords2[j,k]
+                x -= box[k]*np.round(x/box[k])
+                d2 += x*x
+            if d2 < dcut2:
+                contact[i] = True
+                break
     return
 
 @jit(nopython=True,fastmath=True,parallel=True)
