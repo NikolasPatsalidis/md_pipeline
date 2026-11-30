@@ -32,10 +32,31 @@ On a cluster: uncomment the `##SBATCH` lines at the top of the scripts and `sbat
 
 ## Available workflows
 
+**Reading systems** (start here if you are new to md_pipeline)
+
 | workflow | what it does | engine |
 |---|---|---|
-| [analyze_ligand_exchange_on_nanoparticle_surface](analyze_ligand_exchange_on_nanoparticle_surface/) | coverage θ, adsorbed amount Γ and adsorbed molecules per species vs time on a nanoparticle | python (md_pipeline) |
+| [read_gromacs_system_and_inspect_attributes](read_gromacs_system_and_inspect_attributes/) | read gro/itp/top + trajectory; topology, force-field and frame attributes | python |
+| [read_confined_polymer_on_alumina_system](read_confined_polymer_on_alumina_system/) | confined system (`Analysis_Confined`): polymer and particle filters | python |
+
+**Building systems**
+
+| workflow | what it does | engine |
+|---|---|---|
+| [merge_ionic_liquid_on_alumina_slab](merge_ionic_liquid_on_alumina_slab/) | liquid box placed above a slab and merged into one GROMACS system | python |
+| [replicate_and_carve_ionic_liquid_droplet](replicate_and_carve_ionic_liquid_droplet/) | periodic replication, merge, spherical liquid droplet on a slab | python |
+| [cut_cylindrical_pore_from_bulk_alumina](cut_cylindrical_pore_from_bulk_alumina/) | replicate a bulk crystal and cut a cylindrical pore along z | python |
+| [add_position_restrained_walls_to_liquid](add_position_restrained_walls_to_liquid/) | liquid between two position-restrained repulsive walls | python |
 | [make_wolf_particle_with_ligand_and_polymer](make_wolf_particle_with_ligand_and_polymer/) | Wulff metal particle + adsorbed polymer layer in a ligand/solvent mixture; fitted or Lorentz–Berthelot metal–molecule interactions | GROMACS + python |
+
+**Analysing trajectories**
+
+| workflow | what it does | engine |
+|---|---|---|
+| [compute_segmental_dynamics_of_bulk_polymer](compute_segmental_dynamics_of_bulk_polymer/) | P1(t) of segments and chains, MSD, z-layer filters in a bulk polymer | python |
+| [compute_filtered_dynamics_of_confined_polymer](compute_filtered_dynamics_of_confined_polymer/) | confined polymer: dynamics per conformation/layer/adsorption, kinetics, TACF, Fs | python |
+| [compute_properties_with_supraclass](compute_properties_with_supraclass/) | supraClass driver: segmental and residence dynamics, multiple trajectories | python |
+| [analyze_ligand_exchange_on_nanoparticle_surface](analyze_ligand_exchange_on_nanoparticle_surface/) | coverage θ, adsorbed amount Γ and adsorbed molecules per species vs time on a nanoparticle | python |
 
 ## Add your own workflow
 
