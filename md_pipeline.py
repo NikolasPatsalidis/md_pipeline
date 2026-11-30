@@ -2093,22 +2093,94 @@ class Energetic_Analysis():
         """
         with open(self.data_file) as f:
             lines = f.readlines()
-            f.closed
 
         columns = ['time']  # initialize columns with 'time'
-        for i,line in enumerate(lines):
+        rows = []
+        for line in lines:
             l = line.split()
-            if l[0] == '@' and l[1][0] == 's' and l[2] == 'legend':
-                columns.append(l[3].strip('"'))  # extract legend names
-                last_legend = i
-            elif line[0] == '@' or line[0] == '#':
+            if len(l) == 0 or line[0] == '#':
                 continue
-            else:
-                break
+            if line[0] == '@':
+                # e.g. @ s1 legend "Kinetic En." -> the full quoted name, spaces included
+                if len(l) > 2 and l[1][0] == 's' and l[2] == 'legend':
+                    columns.append(line.split('"')[1])
+                continue
+            rows.append(l)
 
-        # extract numerical data after last legend line
-        data = np.array([line.split() for line in lines[last_legend+1:]], dtype=float)
+        data = np.array(rows, dtype=float)
         self.data = pd.DataFrame(data, columns=columns)
+        return
+
+    # units of the common gmx energy terms, used for the y labels
+    units = {'Potential':'kJ/mol', 'Kinetic En.':'kJ/mol', 'Total Energy':'kJ/mol',
+             'Conserved En.':'kJ/mol', 'Enthalpy':'kJ/mol', 'Temperature':'K',
+             'Pressure':'bar', 'Volume':r'nm$^3$', 'Density':r'kg/m$^3$',
+             'Box-X':'nm', 'Box-Y':'nm', 'Box-Z':'nm', 'pV':'kJ/mol'}
+
+    def multi_plot(self,groups=None,size=3.5,dpi=300,time_units='ns',
+                   title=None,fname=None,cmap=None):
+        """
+        Plot the energy terms versus time, one subplot per group of columns.
+        Parameters
+        ----------
+        groups : list of lists of str, columns drawn together in each subplot.
+            Default: Potential, Kinetic and Total energy in the first subplot,
+            every other column in its own subplot.
+        size : float, figure width in inches; fonts, line widths and ticks scale with it
+        dpi : int, figure resolution in dots per inch
+        time_units : str, 'ps' (as in the file) or 'ns'
+        title : str or None, title of the figure
+        fname : str or None, filename for saving
+        cmap : dict or None, colors for each column
+        """
+        if groups is None:
+            energies = [c for c in ['Potential','Kinetic En.','Total Energy']
+                        if c in self.data.columns]
+            groups = [energies] if energies else []
+            groups += [[c] for c in self.data.columns
+                       if c != 'time' and c not in energies]
+        if cmap is None:
+            c = plotter.colors.semisafe
+            cols = [col for g in groups for col in g]
+            cmap = {col: c[i % len(c)] for i,col in enumerate(cols)}
+
+        x = self.data['time'].to_numpy()
+        if time_units == 'ns':
+            x = x/1000
+
+        n = len(groups)
+        figsize = (size, 0.45*size*n)
+        fs = 2.5*size/3  # base font size
+        # constrained layout keeps room for every label, including the x label
+        fig,axes = plt.subplots(n,1,figsize=figsize,dpi=dpi,sharex=True,squeeze=False,
+                                layout='constrained')
+        axes = axes[:,0]
+        if title is not None:
+            fig.suptitle(title, fontsize=1.2*fs)
+        for ax,group in zip(axes,groups):
+            ax.minorticks_on()
+            ax.tick_params(direction='in', which='minor', length=size*0.5,
+                           width=size*0.1, labelsize=fs)
+            ax.tick_params(direction='in', which='major', length=size*1.0,
+                           width=size*0.15, labelsize=fs)
+            for spine in ax.spines.values():
+                spine.set_linewidth(size*0.15)
+            ax.yaxis.get_offset_text().set_fontsize(fs)  # the "1e6" multiplier
+            for col in group:
+                ax.plot(x, self.data[col].to_numpy(), lw=0.15*size,
+                        color=cmap[col], label=col)
+            unit = self.units.get(group[0], '')
+            name = 'Energy' if len(group) > 1 else group[0]
+            ax.set_ylabel('{:s} ({:s})'.format(name,unit) if unit else name,
+                          fontsize=fs)
+            if len(group) > 1:
+                ax.legend(frameon=False, fontsize=0.92*fs, ncol=len(group))
+        axes[-1].set_xlabel('time ({:s})'.format(time_units), fontsize=1.2*fs)
+        axes[-1].set_xlim(x[0], x[-1])
+        fig.align_ylabels(axes)
+        if fname is not None:
+            plt.savefig(fname, bbox_inches='tight')
+        plt.show()
         return
 
     def simple_plot(self,ycols,xcol='time',size=3.5,dpi=300,
@@ -8548,7 +8620,16 @@ class Topology:
         else:
             raise Exception(f'Cannot find reference point via method "{method}"')
 
-        refp = CM(coords[f], mass[f])
+        # PBC-aware center of mass: make the molecule whole around an anchor atom
+        # with minimum image displacements, then average. Needs no bonds, so it
+        # works for split particles. Exact if the molecule is smaller than half
+        # the box. Not wrapped: with nojump coords refp follows the molecule.
+        box = self.get_box(frame)
+        c = coords[f]
+        anchor = c[0]
+        rel = c - anchor
+        rel -= box*np.round(rel/box)  # removes any number of box lengths
+        refp = anchor + CM(rel, mass[f])
         return refp
 
 
@@ -10878,6 +10959,58 @@ class Analysis(Topology):
         ass.print_time(tf,inspect.currentframe().f_code.co_name,nframes)
         return dipoles_t
 
+    def calc_adsorbed_mass_t(self,surface,dads=0.4):
+        """Adsorbed mass of every molecule name as a function of time.
+
+        An atom is adsorbed when its minimum-image distance to any atom of
+        ``surface`` is smaller than ``dads``. For every frame and every
+        molecule name (other than ``surface``) two masses are stored:
+
+        * ``'atoms'``: mass of the adsorbed atoms only (surface coverage).
+        * ``'molecules'``: full mass of the molecules with at least one
+          adsorbed atom (adsorbed amount).
+
+        Parameters
+        ----------
+        surface : str
+            Molecule name (e.g. ``'AUNP'``) or atom type (e.g. ``'Au'``)
+            of the adsorbing surface.
+        dads : float, optional
+            Atom-atom adsorption cutoff (default 0.4, coordinate units).
+
+        Returns
+        -------
+        dict
+            ``{'atoms': {name: {key: mass}}, 'molecules': {name: {key: mass}}}``
+            with the frame keys of ``get_key`` (time by default) and the
+            masses in the units of ``atom_mass``.
+
+        Notes
+        -----
+        ``mol_ids`` must identify single molecules (e.g. a molnum-numbered gro).
+        """
+        t0 = perf_counter()
+
+        fsurf = self.mol_names == surface
+        if not fsurf.any():
+            fsurf = self.at_types == surface
+        if not fsurf.any():
+            raise ValueError(f'surface "{surface}" is neither a molecule name nor an atom type')
+
+        ids_s = np.where(fsurf)[0]
+        ids_o = np.where(~fsurf)[0]
+        names = np.unique(self.mol_names[ids_o])
+
+        adsorbed = {'atoms': {nm: dict() for nm in names},
+                    'molecules': {nm: dict() for nm in names}}
+        args = (ids_s,ids_o,dads,names,adsorbed)
+
+        nframes = self.loop_trajectory('adsorbed_mass',args)  # per-frame adsorbed masses per molecule name
+
+        tf = perf_counter() - t0
+        ass.print_time(tf,inspect.currentframe().f_code.co_name,nframes)
+        return adsorbed
+
     def calc_segmental_dipole_moment_t(self,topol_vector,filters=dict()):
         """Compute segmental dipole moments versus time.
 
@@ -11936,6 +12069,23 @@ class Analysis_Confined(Analysis):
         coords = self.get_coords(frame)%box
         rf = self.get_reference_point(self.current_frame)%box
         d = self.get_distance_from_ref(coords, rf)
+        return coords,box,d
+
+    def get_frame_basics_minimum_image_included(self,frame):
+        """Same as get_frame_basics but the distances from the reference point
+        follow the minimum image convention, so the result does not depend on
+        where the reference point sits in the box.
+        """
+        # TODO(refactor): only spherical confinement uses minimum image here.
+        # Generalize: every conftype should get its distances under minimum
+        # image (e.g. through the Distance_Functions dispatch), and then this
+        # function should replace get_frame_basics under a meaningful name.
+        if self.conftype != 'spherical':
+            return self.get_frame_basics(frame)
+        box  = self.get_box(frame)
+        coords = self.get_coords(frame)%box
+        rf = self.get_reference_point(self.current_frame)%box
+        d = minimum_image_distance(coords, rf, box)
         return coords,box,d
 
     def get_whole_frame_basics(self,frame):
@@ -13299,6 +13449,60 @@ class coreFunctions():
         return
 
     @staticmethod
+    def adsorbed_mass(self,ids_s,ids_o,dads,names,adsorbed):
+        """Adsorbed mass per molecule name in the current frame.
+
+        Parameters
+        ----------
+        self : Analysis or Analysis_Confined
+            Provides coordinates, box, masses and molecule ids/names.
+        ids_s : ndarray of int
+            Atoms of the adsorbing surface.
+        ids_o : ndarray of int
+            All other atoms.
+        dads : float
+            Atom-atom adsorption cutoff.
+        names : ndarray of str
+            Molecule names of ``ids_o`` to report.
+        adsorbed : dict
+            Filled in place: ``adsorbed['atoms'|'molecules'][name][key] = mass``.
+        """
+        frame = self.current_frame
+        coords = self.get_coords(frame)
+        box = self.get_box(frame)
+        key = self.get_key()
+
+        cs = coords[ids_s]
+        co = coords[ids_o]
+
+        # prefilter: only atoms closer than R + dads to the surface centre can be adsorbed
+        # (PBC-aware centre: anchor atom + minimum-image relative coordinates)
+        rel = cs - cs[0]
+        rel -= box*np.round(rel/box)
+        centre = cs[0] + rel.mean(axis=0)
+        rel = cs - centre
+        rel -= box*np.round(rel/box)
+        R = np.sqrt(np.sum(rel*rel,axis=1)).max()
+
+        rel = co - centre
+        rel -= box*np.round(rel/box)
+        cand = np.where(np.sum(rel*rel,axis=1) < (R + dads)**2)[0]
+
+        # exact minimum-image atom-atom contact test for the candidates
+        contact = np.zeros(cand.shape[0],dtype=np.bool_)
+        numba_in_contact(co[cand],cs,np.asarray(box,dtype=float),dads,contact)
+        ads_atoms = ids_o[cand[contact]]
+
+        mass = self.atom_mass
+        ads_names = self.mol_names[ads_atoms]
+        for nm in names:
+            a = ads_atoms[ads_names == nm]
+            adsorbed['atoms'][nm][key] = mass[a].sum()
+            fmol = np.logical_and(self.mol_names == nm, np.isin(self.mol_ids, np.unique(self.mol_ids[a])))
+            adsorbed['molecules'][nm][key] = mass[fmol].sum()
+        return
+
+    @staticmethod
     def particle_size(self,part_size):
         """Accumulate bounding-box size of the confining particle.
 
@@ -13443,7 +13647,7 @@ class coreFunctions():
         """
         frame = self.current_frame
 
-        coords,box,d = self.get_frame_basics(frame)
+        coords,box,d = self.get_frame_basics_minimum_image_included(frame)
 
         # Loop over distance bins: compute shell volume and add mass/volume contribution
         for i in range(nbins):
@@ -13478,7 +13682,7 @@ class coreFunctions():
         """
 
         frame = self.current_frame
-        coords,box,d = self.get_frame_basics(frame)
+        coords,box,d = self.get_frame_basics_minimum_image_included(frame)
 
         # Loop over distance bins and molecule types: accumulate per-molecule mass/volume
         for i in range(nbins):
@@ -13516,7 +13720,7 @@ class coreFunctions():
         """
 
         frame = self.current_frame
-        coords,box,d = self.get_frame_basics(frame)
+        coords,box,d = self.get_frame_basics_minimum_image_included(frame)
 
         # Loop over bins and atom types: reuse mass_bin and slice per-type masks in that bin
         for i in range(nbins):
@@ -13555,7 +13759,7 @@ class coreFunctions():
             Pre-computed square of the mean density per bin.
         """
         frame = self.current_frame
-        coords,box,d = self.get_frame_basics(frame)
+        coords,box,d = self.get_frame_basics_minimum_image_included(frame)
 
         # For each bin, accumulate <rho^2> - rho_mean_sq from instantaneous mass/volume
         for i in range(nbins):
@@ -13663,7 +13867,7 @@ class coreFunctions():
             Boolean masks per atom type.
         """
         frame = self.current_frame
-        coords,box,d = self.get_frame_basics(frame)
+        coords,box,d = self.get_frame_basics_minimum_image_included(frame)
 
         # Loop over bins and atom types: counts per bin and per type
         for i in range(nbins):
@@ -13692,7 +13896,7 @@ class coreFunctions():
             number density contributions.
         """
         frame = self.current_frame
-        coords,box,d = self.get_frame_basics(frame)
+        coords,box,d = self.get_frame_basics_minimum_image_included(frame)
 
         # Standard 1D number-density histogram over distance from the confining object
         for i in range(nbins):
@@ -16208,6 +16412,38 @@ def pair_dists(coords,box,dists):
             idx_i-=k
         for j in range(rc.shape[0]):
             dists[idx_i+j] = dist[j]
+    return
+
+@jit(nopython=True,fastmath=True,parallel=True)
+def numba_in_contact(coords1,coords2,box,dcut,contact):
+    """Flag the points of ``coords1`` closer than ``dcut`` to any point of ``coords2``.
+
+    Parameters
+    ----------
+    coords1 : ndarray, shape (N1, 3)
+        Points to test.
+    coords2 : ndarray, shape (N2, 3)
+        Reference points (e.g. surface atoms).
+    box : ndarray, shape (3,)
+        Box lengths (minimum-image convention).
+    dcut : float
+        Contact distance.
+    contact : ndarray of bool, shape (N1,)
+        Output, True when a point is in contact.
+    """
+    n1 = coords1.shape[0]
+    n2 = coords2.shape[0]
+    dcut2 = dcut*dcut
+    for i in prange(n1):
+        for j in range(n2):
+            d2 = 0.0
+            for k in range(3):
+                x = coords1[i,k] - coords2[j,k]
+                x -= box[k]*np.round(x/box[k])
+                d2 += x*x
+            if d2 < dcut2:
+                contact[i] = True
+                break
     return
 
 @jit(nopython=True,fastmath=True,parallel=True)
