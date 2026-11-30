@@ -8620,7 +8620,16 @@ class Topology:
         else:
             raise Exception(f'Cannot find reference point via method "{method}"')
 
-        refp = CM(coords[f], mass[f])
+        # PBC-aware center of mass: make the molecule whole around an anchor atom
+        # with minimum image displacements, then average. Needs no bonds, so it
+        # works for split particles. Exact if the molecule is smaller than half
+        # the box. Not wrapped: with nojump coords refp follows the molecule.
+        box = self.get_box(frame)
+        c = coords[f]
+        anchor = c[0]
+        rel = c - anchor
+        rel -= box*np.round(rel/box)  # removes any number of box lengths
+        refp = anchor + CM(rel, mass[f])
         return refp
 
 
