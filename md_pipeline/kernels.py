@@ -502,8 +502,7 @@ def DynamicProperty_kernel(func,func_args,inner_func,
         for j in prange(i,n):
 
             args = func_args(i,j,xt,ft,wt)
-            args=(*args,kernel_args)
-            value,mi = func(inner_func,*args)
+            value,mi = func(inner_func,*args,kernel_args)
 
             fill_property(Prop,nv,i,j,value,mi,block_average)
 
