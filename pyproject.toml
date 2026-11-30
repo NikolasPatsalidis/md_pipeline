@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "md_pipeline"
+version = "1.0.0"
+description = "Building, analysing and post-processing molecular dynamics systems (GROMACS, LAMMPS)"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "Nikolaos Patsalidis" }]
+dependencies = [
+    "numpy",
+    "scipy",
+    "numba",
+    "matplotlib",
+    "pandas",
+    "coloredlogs",
+    "pytrr",
+    "psutil",
+]
+
+[project.optional-dependencies]
+fit = ["pwlf"]            # fitLinear (piecewise linear fits)
+build = ["ase"]           # Wulff particles in workflows
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["md_pipeline"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -6,8 +6,7 @@ Created on Mon Oct  2 13:55:40 2023
 """
 import argparse
 import sys
-sys.path.insert(0, r"c:\Users\n.patsalidis\Desktop\PHD\REPOSITORIES\unified_md_pipeline\package")
-import md_pipeline as mdp
+import md_pipeline as mdp      # pip install -e <repo> (or the repo folder on PYTHONPATH)
 import numpy as np
 
 def main():
