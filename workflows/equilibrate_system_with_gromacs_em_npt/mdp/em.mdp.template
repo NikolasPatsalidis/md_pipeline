@@ -1,0 +1,26 @@
+; 01 energy minimisation (steepest descent)
+integrator          = steep
+nsteps              = @NSTEPS@
+emtol               = 1000
+; common settings (tutorial supporting_template_files)
+dt                  = @DT@
+nstcomm             = 100
+nstxout             = @NSTXOUT@
+nstvout             = 0
+nstfout             = 0
+nstlog              = @NSTLOG@
+nstenergy           = @NSTENERGY@
+cutoff-scheme       = Verlet
+nstlist             = 10
+rlist               = 1.2
+coulombtype         = PME
+rcoulomb            = @RC@
+ewald_rtol          = 0.001
+fourierspacing      = 0.12
+pme-order           = 4
+rvdw                = @RC@
+DispCorr            = EnerPres
+periodic_molecules  = @PERIODIC_MOLECULES@
+constraints         = @CONSTRAINTS@
+pbc                 = xyz
+define              = @DEFINE@

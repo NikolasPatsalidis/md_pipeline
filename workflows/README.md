@@ -47,7 +47,15 @@ On a cluster: uncomment the `##SBATCH` lines at the top of the scripts and `sbat
 | [replicate_and_carve_ionic_liquid_droplet](replicate_and_carve_ionic_liquid_droplet/) | periodic replication, merge, spherical liquid droplet on a slab | python |
 | [cut_cylindrical_pore_from_bulk_alumina](cut_cylindrical_pore_from_bulk_alumina/) | replicate a bulk crystal and cut a cylindrical pore along z | python |
 | [add_position_restrained_walls_to_liquid](add_position_restrained_walls_to_liquid/) | liquid between two position-restrained repulsive walls | python |
+| [make_nanoshapes_with_nanoshape_tool](make_nanoshapes_with_nanoshape_tool/) | pores, spheres, tubes, shafts, wrapped sheets from a crystal, stoichiometric, with springs | bash + tool |
 | [make_wolf_particle_with_ligand_and_polymer](make_wolf_particle_with_ligand_and_polymer/) | Wulff metal particle + adsorbed polymer layer in a ligand/solvent mixture; fitted or Lorentz–Berthelot metal–molecule interactions | GROMACS + python |
+
+**Running simulations**
+
+| workflow | what it does | engine |
+|---|---|---|
+| [equilibrate_system_with_gromacs_em_npt](equilibrate_system_with_gromacs_em_npt/) | energy minimisation, pressing along z, NPT; restartable steps | GROMACS |
+| [restart_short_runs_from_long_trajectory](restart_short_runs_from_long_trajectory/) | short runs with dense output from frames of a long run (ps-to-µs dynamics) | GROMACS |
 
 **Analysing trajectories**
 
@@ -56,6 +64,7 @@ On a cluster: uncomment the `##SBATCH` lines at the top of the scripts and `sbat
 | [compute_segmental_dynamics_of_bulk_polymer](compute_segmental_dynamics_of_bulk_polymer/) | P1(t) of segments and chains, MSD, z-layer filters in a bulk polymer | python |
 | [compute_filtered_dynamics_of_confined_polymer](compute_filtered_dynamics_of_confined_polymer/) | confined polymer: dynamics per conformation/layer/adsorption, kinetics, TACF, Fs | python |
 | [compute_properties_with_supraclass](compute_properties_with_supraclass/) | supraClass driver: segmental and residence dynamics, multiple trajectories | python |
+| [analyze_trajectory_with_make_analysis_tool](analyze_trajectory_with_make_analysis_tool/) | command-line analyses (MSD per layer, density profiles) without writing python, with plots | bash + tool |
 | [analyze_ligand_exchange_on_nanoparticle_surface](analyze_ligand_exchange_on_nanoparticle_surface/) | coverage θ, adsorbed amount Γ and adsorbed molecules per species vs time on a nanoparticle | python |
 
 ## Add your own workflow
