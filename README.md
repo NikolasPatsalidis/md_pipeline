@@ -27,6 +27,7 @@ obj.read_file('traj.trr')
 | `md_pipeline/` | the library (`import md_pipeline as mdp`) | yes |
 | `tools/` | command-line tools (`make_analysis_tool.py`, `make_nanoshape_tool.py`, ...) | yes |
 | `workflows/` | ready-to-run workflows, one folder each with a README | yes |
+| `tutorials/` | three Jupyter notebooks that teach the library (`bash tutorials/start_tutorials.sh`) | yes (data on the drive) |
 | `tests/` | `python -m pytest` | yes |
 | `local_runs/` | **where you run workflows**; contents ignored by git | folder + README only |
 | `local_files/` | your personal scripts, data and notes; contents ignored by git | folder + README only |
