@@ -1,0 +1,17 @@
+; energy minimisation (colleague's decks/drymin settings)
+integrator              = steep
+emtol                   = 500.0
+nsteps                  = @NSTEPS@
+nstlist                 = 10
+cutoff-scheme           = Verlet
+rlist                   = 1.2
+vdwtype                 = PME
+vdw-modifier            = Potential-Shift
+rvdw_switch             = 1.0
+rvdw                    = 1.2
+coulombtype             = PME
+rcoulomb                = 1.2
+fourierspacing          = @FOURIER@          ; coarse grid: long-range accuracy not needed for EM
+lj-pme-comb-rule        = geometric
+constraints             = h-bonds
+constraint_algorithm    = LINCS

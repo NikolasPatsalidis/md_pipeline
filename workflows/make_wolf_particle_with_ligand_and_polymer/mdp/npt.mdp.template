@@ -1,0 +1,46 @@
+; NPT: v-rescale thermostat, isotropic C-rescale barostat
+integrator              = md
+dt                      = @DT@
+nsteps                  = @NSTEPS@
+; output
+nstlog                  = @NSTLOG@
+nstenergy               = @NSTENERGY@
+nstcalcenergy           = @NSTCALCENERGY@
+nstxout                 = @NSTXOUT@
+nstvout                 = 0
+nstfout                 = 0
+nstxout-compressed      = 0
+; nonbonded (colleague's decks)
+cutoff-scheme           = Verlet
+nstlist                 = 20
+rlist                   = 1.2
+vdwtype                 = PME
+vdw-modifier            = Potential-Shift
+rvdw_switch             = 1.0
+rvdw                    = 1.2
+coulombtype             = PME
+rcoulomb                = 1.2
+lj-pme-comb-rule        = geometric
+; temperature
+tcoupl                  = v-rescale
+tc_grps                 = System
+tau_t                   = 1.0
+ref_t                   = @TEMP@
+; pressure
+pcoupl                  = C-rescale
+pcoupltype              = isotropic
+tau_p                   = 5.0
+compressibility         = 4.5e-5
+ref_p                   = @PRESS@
+; constraints
+constraints             = h-bonds
+constraint_algorithm    = LINCS
+; start
+continuation            = @CONTINUATION@
+gen_vel                 = @GEN_VEL@
+gen_temp                = @TEMP@
+gen_seed                = -1
+; centre of mass motion
+comm_mode               = linear
+nstcomm                 = 1000
+comm_grps               = System

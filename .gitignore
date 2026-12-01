@@ -1,12 +1,59 @@
-# Ignore everything
-*
+# ---------------------------------------------------------------------------
+# Local work: the folders and their README are tracked, their contents never.
+# Run workflows in local_runs/, keep personal scripts/data/notes in local_files/.
+# ---------------------------------------------------------------------------
+local_runs/*
+!local_runs/README.md
+local_files/*
+!local_files/README.md
 
-# Keep specific files
-!.gitignore
-!md_pipeline.py
-!lammpsreader.py
+# Python / editors / tools
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+.pytest_cache/
+.claude/
+.qodo/
+.vscode/
+.idea/
 
+# ---------------------------------------------------------------------------
+# MD and data files are never committed. Test data lives on the shared drive;
+# each workflow downloads it with get_test_data.sh (see workflows/README.md).
+# ---------------------------------------------------------------------------
+*.trr
+*.xtc
+*.tpr
+*.edr
+*.cpt
+*.gro
+*.pdb
+*.itp
+*.top
+*.xvg
+*.ndx
+*.lammpstrj
+*.dump
+*.data
+*.log
+*.pickle
+*.pkl
+*.npy
+*.npz
+*.h5
+*.png
+*.jpg
+*.pdf
+*.rar
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.lnk
 
-# Keep tests
-!Tools
-!Tools/*.py
+# Exceptions: figures used by the tutorial notebooks
+!tutorials/figures/*.png
+!tutorials/figures/*.PNG
