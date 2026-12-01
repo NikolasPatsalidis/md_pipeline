@@ -615,8 +615,15 @@ class Distance_Functions():
         return d
 
     @staticmethod
-    def minimum_distance(coords1,coords2):
+    def minimum_distance(coords1,coords2,box=None):
+        """Distance from every point of coords1 to its nearest point of coords2;
+        with box: minimum image (orthorhombic). Without box, coordinates are used as given
+        (e.g. when periodic images are already appended)."""
         d1 = np.empty(coords1.shape[0])
+        if box is not None:
+            smaller_distance_pbc_kernel(d1, np.ascontiguousarray(coords1, dtype=float),
+                                        np.ascontiguousarray(coords2, dtype=float), np.asarray(box, dtype=float))
+            return d1
         d2 = np.empty(coords2.shape[0])
         smaller_distance_kernel(d1,d2,coords1,coords2)
         return d1

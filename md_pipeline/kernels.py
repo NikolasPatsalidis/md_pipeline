@@ -66,14 +66,36 @@ def smaller_distance_kernel(d1,d2,c1,c2):
     c2 : np.ndarray, second set of n2 points in m dimensions
     Notes
     -----
-    Updates d1 in-place with the minimum Euclidean distance from each point in c1 to points in c2. Utilizes `distance_kernel` internally.
+    Updates d1 in-place with the minimum Euclidean distance from each point in c1 to points in c2.
+    Each parallel iteration keeps its own running minimum (d2 is no longer used as a shared
+    workspace, which raced between threads); d2 stays in the signature for compatibility.
     """
     for i in prange(c1.shape[0]):  # each iteration: one reference point in c1
-        distance_kernel(d2,c2,c1[i])  # reuse d2 as workspace for distances to all c2 points
-        d1[i] = 1e16  # initialize with a large number (acts as +inf)
-        for j in range(d2.shape[0]):
-            if d2[j] < d1[i]:
-                d1[i] = d2[j]  # keep the smallest distance
+        dmin = 1e16
+        for j in range(c2.shape[0]):
+            s = 0.0
+            for k in range(c1.shape[1]):
+                dx = c2[j,k] - c1[i,k]
+                s += dx*dx
+            if s < dmin:
+                dmin = s
+        d1[i] = np.sqrt(dmin)
+    return
+
+@jit(nopython=True,fastmath=True,parallel=True)
+def smaller_distance_pbc_kernel(d1,c1,c2,box):
+    """Like smaller_distance_kernel, with minimum-image distances in an orthorhombic box."""
+    for i in prange(c1.shape[0]):
+        dmin = 1e16
+        for j in range(c2.shape[0]):
+            s = 0.0
+            for k in range(c1.shape[1]):
+                dx = c2[j,k] - c1[i,k]
+                dx -= box[k]*np.round(dx/box[k])
+                s += dx*dx
+            if s < dmin:
+                dmin = s
+        d1[i] = np.sqrt(dmin)
     return
 
 @jit(nopython=True,fastmath=True)
