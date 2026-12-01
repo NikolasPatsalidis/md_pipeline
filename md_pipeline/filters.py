@@ -62,7 +62,8 @@ class Filter_Operations():
             individual filter calls.
         """
         bool_data = dict()
-        available_filters = ['x', 'y', 'z', 'space', 'conformations','system',
+        available_filters = ['x', 'y', 'z', 'space',
+        'x_pbc', 'y_pbc', 'z_pbc', 'space_pbc', 'conformations','system',
         'adsorption', 'bonds_to_non_train','bonds_to_train']
 
         for k in filters:
@@ -258,6 +259,38 @@ class Filters():
         d = np.sqrt(np.sum(r*r, axis=1))
         f1 = Filter_Operations.filtLayers(layers, d, pref='space')
         return f1
+
+    # ---- the same layers with periodic boundaries ---------------------------------------------
+    # 'x', 'y', 'z', 'space' use the coordinates exactly as given (position - reference, no
+    # wrapping, no minimum image): with no-jump coordinates an entity keeps the layer of its
+    # continuous trajectory, as wanted when following diffusion (MSD, TSD, conductivity, Fs).
+    # The *_pbc filters place every entity where it is in the box: wrapped into the box for
+    # reference 'origin', nearest periodic image of the reference otherwise (e.g. a segment next to
+    # the periodic image of a surface counts as close to it).
+    @staticmethod
+    def x_pbc(layers, additional_info):
+        """Layers in |x - x_ref| with periodic boundaries (position in the box)."""
+        d = np.abs(additional_info['relative_coords_pbc'][:,0])
+        return Filter_Operations.filtLayers(layers, d, pref='x_pbc')
+
+    @staticmethod
+    def y_pbc(layers, additional_info):
+        """Layers in |y - y_ref| with periodic boundaries (position in the box)."""
+        d = np.abs(additional_info['relative_coords_pbc'][:,1])
+        return Filter_Operations.filtLayers(layers, d, pref='y_pbc')
+
+    @staticmethod
+    def z_pbc(layers, additional_info):
+        """Layers in |z - z_ref| with periodic boundaries (position in the box)."""
+        d = np.abs(additional_info['relative_coords_pbc'][:,2])
+        return Filter_Operations.filtLayers(layers, d, pref='z_pbc')
+
+    @staticmethod
+    def space_pbc(layers, additional_info):
+        """Layers in the 3D distance from the reference with periodic boundaries (nearest image)."""
+        r = additional_info['relative_coords_pbc']
+        d = np.sqrt(np.sum(r*r, axis=1))
+        return Filter_Operations.filtLayers(layers, d, pref='space_pbc')
 
 
     @staticmethod

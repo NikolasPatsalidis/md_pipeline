@@ -125,6 +125,8 @@ class Topology:
             self.angletypes = dict()
             self.dihedraltypes = dict()
             self.nonbond_params = dict()
+            self.pairtypes = dict()        # [ pairtypes ] (e.g. CHARMM 1-4 LJ)
+            self.defaults = None           # [ defaults ] line of the .top as a tuple of strings
             return
         def add_posres(self,data):
             """Attach positional restraint definitions to the force field.
@@ -407,16 +409,24 @@ class Topology:
         with open(file,'r') as f:
             lines = f.readlines()
             f.closed
-        lookfor = ['atomtypes','bondtypes','angletypes','dihedraltypes','nonbond_params']
+        lookfor = ['atomtypes','bondtypes','angletypes','dihedraltypes','nonbond_params','pairtypes']
         nline = dict()
 
         for i,line in enumerate(lines):
             l = line.strip().split('[')[-1].split(']')[0].strip()
-            if l in lookfor:
+            if l in lookfor or l == 'defaults':
                 nline[l] = i
 
         self.ff = self.FFparams()
-        for name,jd in zip(lookfor,[1,2,3,4,2]):
+        if 'defaults' in nline:
+            for line in lines[nline['defaults']+1:]:
+                if '[' in line:
+                    break
+                d = line.split(';')[0].split()
+                if d:
+                    self.ff.defaults = tuple(d)
+                    break
+        for name,jd in zip(lookfor,[1,2,3,4,2,2]):
             try:
                 n = nline[name]+1
             except KeyError:
@@ -426,7 +436,8 @@ class Topology:
                 for line in lines[n:]:
                     if '[' in line or ']' in line:
                         break
-                    if ';' in line or 'include' in line or '#' in line:
+                    line = line.split(';')[0]        # keep the data before an inline comment
+                    if 'include' in line or '#' in line:
                         continue
                     l = line.strip().split()
                     if len(l)==0:
@@ -489,7 +500,11 @@ class Topology:
                 else:
                     raise NotImplementedError('Non itp files are not implemented for lists. You can give a top file')
             self.local_to_global_topology()
-            self.make_ff_from_itp(cf)
+            for cf in self.connectivity_file:       # force-field info of every itp, not only the last
+                try:
+                    self.make_ff_from_itp(cf)
+                except (ValueError, KeyError, AssertionError, IndexError) as e:
+                    logger.warning(f'no force-field information taken from {cf}: {type(e).__name__} {e}')
         elif '.top' == self.connectivity_file[-4:]:
             self.read_topfile(self.connectivity_file)
         else:
@@ -504,7 +519,43 @@ class Topology:
 
         return
 
+    def assign_molecule_ids_from_itps(self):
+        """Molecule ids from the itp atom counts instead of the gro residue numbers.
+
+        GROMACS numbers residues, not molecules: a molecule of several residues has
+        several residue numbers, and numbering restarts or wraps (99999) in large
+        systems. Walking the atoms in order, a new molecule starts when the atom count
+        of its name (from the itps, ``molecule_map``) is reached or the name changes.
+        Systems whose residue numbers already are molecule indices get the same grouping.
+        Only applied when every name in the gro has an itp.
+        """
+        counts = {name: len(m['at_ids']) for name, m in self.molecule_map.items()}
+        if not set(np.unique(self.mol_names)) <= set(counts):
+            if getattr(self, 'loc_id_to_glob', None) is None:
+                self.find_locGlob()      # residue numbers mix names and no itp fixes them: raise as before
+            return
+        mol_ids = np.empty(self.natoms, dtype=int)
+        mol, cnt, prev = 0, 0, None
+        for i, name in enumerate(self.mol_names):
+            if cnt == 0 or cnt == counts[name] or name != prev:
+                if prev is not None and cnt != counts[prev]:
+                    raise ValueError(f'molecule {mol} ({prev}) has {cnt} atoms in {self.topol_file} '
+                                     f'but {counts[prev]} in its itp')
+                mol, cnt = mol + 1, 0
+            cnt, prev = cnt + 1, name
+            mol_ids[i] = mol
+        if cnt != counts[prev]:
+            raise ValueError(f'molecule {mol} ({prev}) has {cnt} atoms in {self.topol_file} '
+                             f'but {counts[prev]} in its itp')
+        if not np.array_equal(mol_ids, self.mol_ids):
+            logger.info('molecule ids taken from the itp atom counts (they differ from the gro residue numbers)')
+        self.mol_ids = mol_ids
+        self.find_locGlob()
+        return
+
     def local_to_global_topology(self,):
+        if '.gro' == self.topol_file[-4:]:
+            self.assign_molecule_ids_from_itps()
         self.connectivity = dict()
         self.angles = dict()
         self.dihedrals = dict()
@@ -630,7 +681,7 @@ class Topology:
         # Reading atoms
         jlines = {'atoms':set(),'bonds':set(),'angles':set(),
                   'dihedrals':set(),'moleculetype':set(),'pairs':set(),
-                  'exclusions':set(),'atomtypes':set()}
+                  'exclusions':set(),'atomtypes':set(),'settles':set()}
         for j,line in enumerate(lines):
             for k in jlines:
                 if k in line and '[' in line and ']' in line:
@@ -748,6 +799,20 @@ class Topology:
         else:
             self.atomscode_map.update( atomscode_map)
 
+        # [ settles ] (rigid water): kept as written, per residue name of the settled atom
+        settles = []
+        for jli in jlines['settles']:
+            for line in lines[jli+1:]:
+                if '[' in line:
+                    break
+                w = line.split(';')[0].split()
+                if w:
+                    settles.append(w)
+        if settles:
+            if not hasattr(self, 'settles_per_resname'):
+                self.settles_per_resname = dict()
+            self.settles_per_resname[res_name[int(settles[0][0]) - 1]] = settles
+
 
         jd = {'bonds':2,'angles':3,'dihedrals':4,'pairs':2,'exclusions':2}
         topol =  {'bonds':[],'angles':[],'dihedrals':[],'pairs':[],'exclusions':[]}
@@ -760,12 +825,22 @@ class Topology:
                     l = line.split()
                     if len(l)<2:
                         continue
-                    try:
-                        b = np.array(l[:jd[key]],dtype=int)
-                    except:
-                        pass
+                    if key == 'exclusions':
+                        # "i j k ...": atom i is excluded from every atom listed after it
+                        w = line.split(';')[0].split()
+                        try:
+                            ids = [int(x) for x in w]
+                        except ValueError:
+                            pass
+                        else:
+                            topol[key].extend(np.array([ids[0], x]) for x in ids[1:])
                     else:
-                        topol[key].append(b)
+                        try:
+                            b = np.array(l[:jd[key]],dtype=int)
+                        except:
+                            pass
+                        else:
+                            topol[key].append(b)
                     if '[' in line or ']' in line:
                         break
 
@@ -870,14 +945,12 @@ class Topology:
                     nline[k].add(j)
         residues = []
         for line in lines[list(nline['atoms'])[0]+1:]:
-            if ';' in line :
-                continue
+            line = line.split(';')[0]          # data before an inline comment (CHARMM-GUI '; qtot')
+            if '[' in line or ']' in line :
+                break
             l = line.strip().split()
             if len(l) == 0 :
                 continue
-
-            if '[' in line or ']' in line :
-                break
             residues.append(l[3])
         ures = np.unique(residues)
         if len(ures) != 1:
@@ -895,8 +968,7 @@ class Topology:
             for nlin in list(nline[k]):
                 for j,line in enumerate(lines[nlin+1:]):
 
-                    if ';' in line:
-                        continue
+                    line = line.split(';')[0]   # data before an inline comment
                     if '[' in line or ']' in line : break
                     l = line.strip().split()
 
@@ -935,8 +1007,7 @@ class Topology:
             for nlin in list(nline[k]):
                 for j,line in enumerate(lines[nlin+1:]):
 
-                    if ';' in line:
-                        continue
+                    line = line.split(';')[0]   # data before an inline comment
                     if '[' in line or ']' in line : break
                     l = line.strip().split()
 
@@ -1260,7 +1331,13 @@ class Topology:
         self.at_types = at_tys
         self.at_ids = at_ids
 
-        self.find_locGlob()
+        try:
+            self.find_locGlob()
+        except ValueError:
+            # residue numbers are not molecules (multi-residue molecules, restarted numbering):
+            # assign_molecule_ids_from_itps sets the molecules once the itps are read
+            self.loc_id_to_glob = None
+            self.glob_id_to_loc = None
 
         return
 
@@ -1876,7 +1953,7 @@ class Topology:
 
     def merge_ff(self,obj,add=''):
         a = self.add_tuple
-        names = ['atomtypes','bondtypes','angletypes','dihedraltypes','nonbond_params']
+        names = ['atomtypes','bondtypes','angletypes','dihedraltypes','nonbond_params','pairtypes']
         def mod0(t):
             if type(t) is not list:
                 t = list(t)
@@ -1899,16 +1976,20 @@ class Topology:
                 t[1] =t[1][:-1]
             return tuple(t)
         for name in names:
+            if not hasattr(self.ff, name):
+                setattr(self.ff, name, dict())
             ffdata = getattr(self.ff,name)
-            medata = getattr(obj.ff,name)
+            medata = getattr(obj.ff,name,dict())
             if name =='atomtypes':
                 ffdata.update({k+add:mod01(v) for k,v in medata.items() })
             else:
                 ffdata.update({a(k,add):mod0(v) for k,v in medata.items() })
+        if getattr(self.ff, 'defaults', None) is None:
+            self.ff.defaults = getattr(obj.ff, 'defaults', None)
         if hasattr(obj.ff,'posres') and not hasattr(self.ff,'posres'):
-            self.ff.posres = obj.ff.posres
+            self.ff.posres = list(obj.ff.posres)
         elif hasattr(obj.ff,'posres') and  hasattr(self.ff,'posres'):
-            self.ff.posres.update( obj.ff.posres )
+            self.ff.posres = list(self.ff.posres) + list(obj.ff.posres)   # posres is a list of dicts
         return
     @staticmethod
     def add_tuple(t,add=''):
@@ -1948,6 +2029,10 @@ class Topology:
         self.merge_ff(obj,add)
 
         self.exclusions_map.update(obj.exclusions_map)
+        if hasattr(obj, 'settles_per_resname'):
+            if not hasattr(self, 'settles_per_resname'):
+                self.settles_per_resname = dict()
+            self.settles_per_resname.update(obj.settles_per_resname)
 
         return
 
@@ -2849,8 +2934,7 @@ class Topology:
                 lines.append('{:5d}  {:5d}  {:5d}   {:}'.format(i1+s,i2+s,i3+s,func))
 
 
-            lines.extend(['','[ dihedrals ]','; improper ai   aj   ak   al  func'])
-            lines.extend(['','[ dihedrals ]','; proper ai   aj   ak   al  func'])
+            lines.extend(['','[ dihedrals ]','; ai   aj   ak   al  func'])
             for c in chem['dihedrals']:
 
                 dc = self.dihedrals[c]
@@ -2892,6 +2976,11 @@ class Topology:
                 i1,i2 = globloc[c[0]], globloc[c[1]]
                 lines.append('{:5d}  {:5d}   {:}'.format(i1+s,i2+s,func))
 
+            settles = getattr(self, 'settles_per_resname', dict()).get(k)
+            if settles:
+                lines.extend(['','[ settles ]','; i  funct  doh  dhh'])
+                lines.extend('  '.join(w) for w in settles)
+
             lines.append('')
             for p in include_pairs:
                 pairs1,pairs2 = self.find_vector_ids(p)
@@ -2916,8 +3005,8 @@ class Topology:
                         for atid in self.at_ids[f]:
                             i = self.glob_id_to_loc[mol_id][atid]
                             #r = d['r']
-                            k = d['k']
-                            lines.append('{:d}  {:d}   {:8.5f}  {:8.5f}  {:8.5f}'.format(i+s,1,k,k,k))
+                            kf = d['k']     # not k: k is the molecule name, used below
+                            lines.append('{:d}  {:d}   {:8.5f}  {:8.5f}  {:8.5f}'.format(i+s,1,kf,kf,kf))
             if k in extra_itp_lines:
                 lines.extend(extra_itp_lines[k])
             with open(fname,'w') as f:
@@ -2943,17 +3032,31 @@ class Topology:
         return sorted_names
     def write_topfile(self,fname,nbfunc='1',combrule='2', extra_itp_lines=dict(),
                       genpairs='no',defaults=True,includes = [],
-                      opls_convection=True,convection='opls',include_pairs=[],include_exclusions=[]):
-        if opls_convection or convection =='opls':
-            fudgeLJ='0.5'
-            fudgeQQ='0.5'
-            combrule='3'
-            genpairs='yes'
-        elif convection =='AMBER':
-            fudgeLJ='0.5'
-            fudgeQQ='0.83333'
-        elif convection =='full':
-            fudgeLJ, fudgeQQ = '1.0', '1.0'
+                      opls_convection=None,convection=None,include_pairs=[],include_exclusions=[]):
+        """Write a .top (force field + includes + [ system ] + [ molecules ]) and one itp per molecule.
+
+        [ defaults ]: opls_convection=True or convection='opls' -> OPLS (comb-rule 3, gen-pairs yes,
+        fudge 0.5/0.5); convection='AMBER' or 'full' -> those fudge factors with nbfunc/combrule/genpairs;
+        neither given -> the [ defaults ] read with the force field (fftop), or OPLS if none was read
+        (the former default).
+        """
+        ff_defaults = getattr(self.ff, 'defaults', None)
+        if opls_convection is None and convection is None and ff_defaults is not None:
+            default_line = list(ff_defaults)                    # as read from the .top
+        else:
+            if opls_convection or convection in (None, 'opls'):
+                fudgeLJ='0.5'
+                fudgeQQ='0.5'
+                combrule='3'
+                genpairs='yes'
+            elif convection =='AMBER':
+                fudgeLJ='0.5'
+                fudgeQQ='0.83333'
+            elif convection =='full':
+                fudgeLJ, fudgeQQ = '1.0', '1.0'
+            else:
+                raise ValueError(f'convection={convection}: use opls, AMBER or full')
+            default_line = [str(nbfunc),str(combrule),str(genpairs),str(fudgeLJ),str(fudgeQQ)]
 
         if fname[-4:]!='.top': fname += '.top'
         lines = ['; generated by md_pipeline library','','']
@@ -2961,7 +3064,7 @@ class Topology:
 
         lines.extend(['','','[ defaults ]',
                       '; nbfunc       comb-rule      gen-pairs      fudgeLJ   fudgeQQ'])
-        lines.append('            '.join([str(nbfunc),str(combrule),str(genpairs),str(fudgeLJ),str(fudgeQQ)]))
+        lines.append('            '.join(default_line))
 
 
         lines.extend(['','[ atomtypes ]'])
@@ -2977,6 +3080,12 @@ class Topology:
         lines.extend(['','[ nonbond_params ]',';  i     j   func    sigma(c12)    epsilon(c6)'])
         for k,v in self.ff.nonbond_params.items():
             lines.append(f'{v[0]:10s} {int(v[1]):3d} {float(v[2]):9.6f} {float(v[3]):9.6f}')
+
+        pairtypes = getattr(self.ff, 'pairtypes', dict())
+        if pairtypes:
+            lines.extend(['','[ pairtypes ]',';  i     j   func    sigma1-4    epsilon1-4'])
+            for k,v in pairtypes.items():
+                lines.append(f'{v[0]:10s} ' + '  '.join(str(x) for x in v[1:]))
 
         lines.extend(['','[ bondtypes ]',';  i     j   func    b0    kb'])
         for k,v in self.ff.bondtypes.items():

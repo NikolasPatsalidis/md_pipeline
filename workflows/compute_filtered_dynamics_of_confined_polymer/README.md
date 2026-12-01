@@ -43,6 +43,15 @@ population and frame, a boolean array saying which entities belong to it; `Dynam
 | `filt_options` | chain P1 with `filt_option` = simple, strict, const, change | `P1_chains_filt_options` |
 | `fs` | `calc_coords_t(polymer atoms, filters={'z'})`, `Dynamics('fs', q=FS_Q, filt_option=...)` | `Fs_layers` |
 
+**Layers with or without periodic boundaries.** The correlated data (vectors, coordinates,
+centres of mass) are always taken as given — pass a no-jump trajectory for diffusion (MSD, Fs).
+Only the population membership depends on the filter: `x`, `y`, `z`, `space` use the coordinates
+exactly as given (position minus reference, no periodic boundaries): with no-jump coordinates an
+entity keeps the layer of its continuous trajectory. `x_pbc`, `y_pbc`, `z_pbc`, `space_pbc` place
+each entity where it is in the box (nearest periodic image of the reference; wrapped into the box
+for reference `origin`), so a segment next to the periodic image of the surface counts as close to
+it. Use them as `filters={'z_pbc': [(0.7, 1.1), ...]}`; populations are named `'z_pbc layer i'`.
+
 `filt_option`: how an entity that leaves its population is counted — `simple` (population
 at the time origin), `strict` (only while it stays in), `const`/`change` (only entities
 whose membership stays the same / changes between origin and t).

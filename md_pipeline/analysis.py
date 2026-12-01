@@ -294,14 +294,22 @@ class Analysis(Topology):
         funtocall = getattr(coreFunctions,fun)  # resolve core kernel once by name
 
         if len(self.timeframes) == 0 or self.memory_demanding:
+            # streaming: frames outside stream_window (start, end) are read but not used
+            start, end = getattr(self, 'stream_window', (None, None))
+            start = 0 if start is None else start
             with self.traj_opener(*self.traj_opener_args) as ofile:
-                nframes=0
-                while(self.read_from_disk_or_mem(ofile,nframes)):  # stream from disk frame by frame
-                    self.current_frame = nframes
-                    funtocall(self,*args)
+                frame = 0
+                nframes = 0
+                while end is None or frame < end:
+                    if not self.read_from_disk_or_mem(ofile, frame):  # stream from disk frame by frame
+                        break
+                    if frame >= start:
+                        self.current_frame = frame
+                        funtocall(self,*args)
+                        nframes += 1
                     if self.memory_demanding:
-                        del self.timeframes[nframes]
-                    nframes+=1
+                        del self.timeframes[frame]
+                    frame += 1
         else:
             nframes = self.loop_timeframes(funtocall,args)  # operate on in-memory cache
         del self.current_frame
@@ -329,7 +337,8 @@ class Analysis(Topology):
         if not self.memory_demanding:
             return list(self.timeframes.keys())[0]
         else:
-            return 0
+            start = getattr(self, 'stream_window', (None, None))[0]
+            return 0 if start is None else start
 
     def cut_timeframes(self,num_start=None,num_end=None):
         """Restrict the in-memory trajectory to a frame window.
@@ -359,6 +368,19 @@ class Analysis(Topology):
 
         self.timeframes = new_dict
         return
+
+    def reference_displacement(self, coords, rf, box):
+        """Positions relative to the reference point, independent of how the coordinates
+        are given (wrapped, whole or no-jump):
+          reference 'origin'  -> wrapped into the box, 0 <= r < L (distances from the box corner)
+          any other reference -> minimum image, -L/2 <= r < L/2 (the nearest image of the
+                                 reference: particle, molecule, box centre, point)
+        """
+        r = coords - rf
+        m = self.reference_point_method
+        if isinstance(m, str) and m == 'origin':
+            return r % box
+        return r - box*np.round(r/box)
 
     def get_filters_info(self,filters,relative_coords=None,
         ids1= None, ids2=None, segmental_ids=None, mol_name=None):
@@ -421,19 +443,36 @@ class Analysis(Topology):
 
         filters_info = dict()
 
-        if 'x' in filters or 'y' in filters or 'z' in filters or 'space' in filters:
+        spatial = ('x', 'y', 'z', 'space', 'x_pbc', 'y_pbc', 'z_pbc', 'space_pbc')
+        if any(f in filters for f in spatial):
 
             coords = self.get_coords(self.current_frame)
             rf = self.get_reference_point(self.current_frame)
+            box = self.get_box(self.current_frame)
 
+            # relative_coords: coordinates as given minus the reference, no periodic boundaries
+            # ('x', 'y', 'z', 'space'); with no-jump coordinates this follows the continuous
+            # trajectory, as needed for diffusion (MSD, TSD, conductivity, Fs).
+            # relative_coords_pbc: periodic boundaries applied ('x_pbc', ...): where the entity
+            # is in the box (wrapped for reference 'origin', nearest image of the reference otherwise).
+            # Only the population membership depends on this; the correlated data
+            # (vectors, coordinates, centres of mass) are never modified.
             if relative_coords is not None:
                 relc = relative_coords
+                relc_pbc = relative_coords
             elif ids1 is not None and ids2 is not None:
-                relc = 0.5*(coords[ids1] + coords[ids2]) -rf # mid-point treatment for vectors
+                relc = 0.5*(coords[ids1] + coords[ids2]) - rf
+                # mid-point of each vector, from its first atom along the minimum-image vector
+                r12 = coords[ids2] - coords[ids1]
+                mid = coords[ids1] + 0.5*(r12 - box*np.round(r12/box))
+                relc_pbc = self.reference_displacement(mid, rf, box)
             else:
                 segmental_ids = get_segmental_ids()
-                relc = self.segs_CM(coords, segmental_ids) - rf
+                cm = self.segs_CM(coords, segmental_ids)
+                relc = cm - rf
+                relc_pbc = self.reference_displacement(cm, rf, box)
             filters_info['relative_coords'] = relc
+            filters_info['relative_coords_pbc'] = relc_pbc
 
         if ('conformations' in filters) or ('bonds_to_train' in filters) or ('bonds_to_non_train' in filters):
             filters_info['ids1'] = ids1
@@ -2511,28 +2550,36 @@ class Analysis_Confined(Analysis):
         return fun
 
     def get_frame_basics(self,frame):
+        """Wrapped coordinates, box and the distance of every atom from the reference point.
+
+        The distance follows the confinement type (zdir: |dz|, xdir, ydir, zcylindrical:
+        distance from the axis, spherical: 3D) and is computed from
+        :meth:`reference_displacement`: from the box corner for reference 'origin', with the
+        minimum image for any other reference, so it does not depend on whether the
+        coordinates are wrapped, whole or no-jump. Spherical confinement always uses the
+        minimum image.
+        """
         box  = self.get_box(frame)
         coords = self.get_coords(frame)%box
         rf = self.get_reference_point(self.current_frame)%box
-        d = self.get_distance_from_ref(coords, rf)
+        if self.conftype == 'spherical':
+            return coords, box, minimum_image_distance(coords, rf, box)
+        r = self.reference_displacement(coords, rf, box)
+        if self.conftype == 'zdir':
+            d = np.abs(r[:,2])
+        elif self.conftype == 'ydir':
+            d = np.abs(r[:,1])
+        elif self.conftype == 'xdir':
+            d = np.abs(r[:,0])
+        elif self.conftype == 'zcylindrical':
+            d = np.sqrt(np.sum(r[:,0:2]*r[:,0:2], axis=1))
+        else:
+            d = self.get_distance_from_ref(coords, rf)
         return coords,box,d
 
     def get_frame_basics_minimum_image_included(self,frame):
-        """Same as get_frame_basics but the distances from the reference point
-        follow the minimum image convention, so the result does not depend on
-        where the reference point sits in the box.
-        """
-        # TODO(refactor): only spherical confinement uses minimum image here.
-        # Generalize: every conftype should get its distances under minimum
-        # image (e.g. through the Distance_Functions dispatch), and then this
-        # function should replace get_frame_basics under a meaningful name.
-        if self.conftype != 'spherical':
-            return self.get_frame_basics(frame)
-        box  = self.get_box(frame)
-        coords = self.get_coords(frame)%box
-        rf = self.get_reference_point(self.current_frame)%box
-        d = minimum_image_distance(coords, rf, box)
-        return coords,box,d
+        """Former name of :meth:`get_frame_basics` (which now always handles PBC)."""
+        return self.get_frame_basics(frame)
 
     def get_whole_frame_basics(self,frame):
         coords = self.get_whole_coords(frame)

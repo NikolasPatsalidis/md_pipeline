@@ -84,7 +84,8 @@ class supraClass():
             systemClass = Analysis_Confined
 
         # Initialize MD analysis object
-        self.mdobj = systemClass(topol_file, connectivity_info, memory_demanding, **kwargs)
+        # by keyword: Analysis and Analysis_Confined order their optional arguments differently
+        self.mdobj = systemClass(topol_file, connectivity_info, memory_demanding=memory_demanding, **kwargs)
         self.keep_frames = keep_frames  # store frames to keep
 
     def set_keep_frames(self, num_start=None, num_end=None):
@@ -141,11 +142,13 @@ class supraClass():
             # In non-memory-demanding mode we cache all frames up to num_end
             num_end = 1e16 if self.keep_frames[1] is None else self.keep_frames[1]
             self.mdobj.read_file(trajf, num_end)  # read frames into memory
+            # Restrict cached frames to desired window, if requested
+            if not self.keep_frames == (None, None):
+                self.mdobj.cut_timeframes(*self.keep_frames)
         else:
             self.mdobj.setup_reading(trajf)  # streaming mode: only prepare reader state
-        # Restrict cached frames to desired window, if requested
-        if not self.keep_frames == (None, None):
-            self.mdobj.cut_timeframes(*self.keep_frames)
+            # nothing is cached to cut: loop_trajectory uses only the frames in this window
+            self.mdobj.stream_window = tuple(self.keep_frames)
 
     def handleCharge(self, appendhydro=[]):
         """Add ghost hydrogens and append atoms if requested.

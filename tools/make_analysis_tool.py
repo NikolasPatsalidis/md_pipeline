@@ -9,6 +9,17 @@ import sys
 import md_pipeline as mdp      # pip install -e <repo> (or the repo folder on PYTHONPATH)
 import numpy as np
 
+
+def str2bool(v):
+    """'True'/'False', 'yes'/'no', '1'/'0' -> bool (argparse type=bool turns any text, even 'False', into True)"""
+    s = str(v).strip().lower()
+    if s in ('true', 'yes', 'y', '1'):
+        return True
+    if s in ('false', 'no', 'n', '0'):
+        return False
+    raise argparse.ArgumentTypeError(f'expected True or False, got {v!r}')
+
+
 def main():
     help_trajf = "trajectory file(s). set --> average, list/tuple --> wrapping, dictionary --> key:result pairs"
     help_property = "The property to be computed, e.g. density_profile, pair_distribution, Sq, segmental_dynamics etc .."
@@ -36,7 +47,7 @@ def main():
     argparser.add_argument('-c',"--connectivity",metavar=None,
             type=str, required=True, help=help_connectivity)
     argparser.add_argument('-mem',"--memory_demanding",metavar=None,
-            type=bool, required=False, help=help_memory_demanding)
+            type=str2bool, required=False, help=help_memory_demanding)
     argparser.add_argument('-kf',"--keep_frames",metavar=None,
             type=int, required=False,nargs=2, help=help_keep_frames)
 
@@ -50,6 +61,15 @@ def main():
             type=str, required=False, help=help_polymer)
     argparser.add_argument('-rp',"--reference_point_method",metavar=None,
             type=str, required=False, help=help_reference_point_method)
+    argparser.add_argument('-pam',"--particle_method",metavar=None,
+            type=str, required=False,
+            help="how -particle is matched (confined systems): molname, molids, atomtypes or atomids [ default: molname ]")
+    argparser.add_argument('-pom',"--polymer_method",metavar=None,
+            type=str, required=False,
+            help="how -polymer is matched (confined systems): molname, molids, atomtypes or atomids [ default: molname ]")
+    argparser.add_argument('-cl',"--cylinder_length",metavar=None,
+            type=float, required=False,
+            help="length (nm) of a finite cylindrical particle (confined systems)")
     argparser.add_argument('-pargs',"--property_args",metavar=None,
             type=str, required=False,default='tuple()', help=help_property_args)
     argparser.add_argument('-pkwargs',"--property_kwargs",metavar=None,
@@ -62,12 +82,11 @@ def main():
 
     known_init_kwargs = ['memory_demanding','keep_frames','conftype',
                          'adsorption_interval','particle_method','polymer_method',
-                        'train_custom_method','polymer','particle',
-                        'reference_point_method']
+                         'cylinder_length','polymer','particle',
+                         'reference_point_method']
 
     evaluated_strings = ['trajf','connectivity','polymer','particle',
-                         'reference_point_method',
-                         'train_costum_method','adsorption_interval',
+                         'reference_point_method','adsorption_interval',
                          'property_args','property_kwargs']
     margs = dict()
     init_kwargs = dict()
